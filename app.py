@@ -1,0 +1,749 @@
+from __future__ import annotations
+
+import csv
+import re
+import webbrowser
+from datetime import datetime
+from pathlib import Path
+
+import streamlit as st
+import yaml
+
+from job_agent import (
+    CHALLENGE_COLUMNS,
+    CHALLENGE_PATH,
+    CONFIG_PATH,
+    DRAFTS_DIR,
+    PROFILE_PATH,
+    TRACKER_COLUMNS,
+    TRACKER_PATH,
+    Job,
+    build_profile,
+    draft_application,
+    ensure_dirs,
+    extract_pdf_text,
+    make_search_urls,
+    score_job,
+)
+
+
+st.set_page_config(
+    page_title="Java Fresher Job Assistant",
+    page_icon="JA",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+
+def inject_styles(theme_mode: str) -> None:
+    dark = theme_mode == "Dark"
+    app_background = (
+        "radial-gradient(circle at top left, rgba(20, 184, 166, 0.14), transparent 34rem), "
+        "linear-gradient(180deg, #0f172a 0%, #111827 100%)"
+        if dark
+        else "radial-gradient(circle at top left, rgba(37, 99, 235, 0.10), transparent 32rem), "
+        "linear-gradient(180deg, #fbfcfe 0%, #f4f7fb 100%)"
+    )
+    hero_background = (
+        "linear-gradient(135deg, rgba(17, 24, 39, 0.96), rgba(20, 36, 52, 0.96))"
+        if dark
+        else "linear-gradient(135deg, rgba(255,255,255,0.96), rgba(238, 246, 255, 0.96))"
+    )
+    ink = "#e5edf6" if dark else "#18212f"
+    muted = "#a7b4c4" if dark else "#5f6b7a"
+    panel = "rgba(17, 24, 39, 0.82)" if dark else "rgba(255,255,255,0.82)"
+    line = "rgba(148, 163, 184, 0.28)" if dark else "#dbe2ea"
+    input_bg = "#111827" if dark else "#ffffff"
+    input_text = "#e5edf6" if dark else "#18212f"
+    css = (
+        """
+        <style>
+        @keyframes riseIn {
+            0% { opacity: 0; transform: translateY(14px); }
+            100% { opacity: 1; transform: translateY(0); }
+        }
+
+        @keyframes glowPulse {
+            0%, 100% { box-shadow: 0 0 0 rgba(15, 118, 110, 0); }
+            50% { box-shadow: 0 0 28px rgba(15, 118, 110, 0.18); }
+        }
+
+        :root {
+            --bg-soft: #f7f8fb;
+            --ink: __INK__;
+            --muted: __MUTED__;
+            --teal: #0f766e;
+            --blue: #2563eb;
+            --amber: #b45309;
+            --line: __LINE__;
+        }
+
+        .stApp {
+            background: __APP_BACKGROUND__;
+            color: var(--ink);
+        }
+
+        section[data-testid="stSidebar"] {
+            background: linear-gradient(180deg, #172033 0%, #0f172a 100%);
+            border-right: 1px solid rgba(255,255,255,0.08);
+        }
+
+        section[data-testid="stSidebar"] * {
+            color: #eef5ff !important;
+        }
+
+        .hero {
+            animation: riseIn 520ms ease-out both;
+            padding: 1.25rem 1.35rem;
+            border: 1px solid rgba(15, 118, 110, 0.20);
+            border-radius: 8px;
+            background: __HERO_BACKGROUND__;
+            margin-bottom: 1rem;
+        }
+
+        .hero-title {
+            font-size: clamp(1.7rem, 2.8vw, 2.7rem);
+            line-height: 1.08;
+            font-weight: 750;
+            letter-spacing: 0;
+            color: var(--ink);
+            margin-bottom: 0.35rem;
+        }
+
+        .hero-subtitle {
+            color: var(--muted);
+            font-size: 1.02rem;
+            max-width: 70rem;
+        }
+
+        div[data-testid="stMetric"] {
+            animation: riseIn 620ms ease-out both;
+            background: __PANEL__;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            padding: 0.85rem 1rem;
+        }
+
+        div[data-testid="stMetric"]:hover {
+            animation: glowPulse 1500ms ease-in-out infinite;
+            border-color: rgba(15, 118, 110, 0.36);
+        }
+
+        div[data-testid="stTabs"] button {
+            transition: background 160ms ease, color 160ms ease, transform 160ms ease;
+            border-radius: 6px 6px 0 0;
+        }
+
+        div[data-testid="stTabs"] button:hover {
+            transform: translateY(-1px);
+            background: rgba(15, 118, 110, 0.08);
+        }
+
+        .stButton > button,
+        .stDownloadButton > button {
+            border-radius: 7px;
+            border: 1px solid rgba(15, 118, 110, 0.35);
+            background: __INPUT_BG__;
+            color: __INPUT_TEXT__;
+            transition: transform 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
+        }
+
+        .stButton > button:hover,
+        .stDownloadButton > button:hover {
+            transform: translateY(-1px);
+            border-color: var(--teal);
+            box-shadow: 0 8px 24px rgba(15, 23, 42, 0.10);
+        }
+
+        .stDataFrame,
+        div[data-testid="stDataEditor"] {
+            animation: riseIn 420ms ease-out both;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            border: 1px solid rgba(15, 118, 110, 0.24);
+            background: rgba(240, 253, 250, 0.82);
+            color: #0f3f3a;
+            border-radius: 999px;
+            padding: 0.35rem 0.7rem;
+            font-size: 0.9rem;
+            margin: 0.15rem 0.2rem 0.45rem 0;
+        }
+
+        .notice {
+            border-left: 4px solid var(--teal);
+            background: __PANEL__;
+            padding: 0.85rem 1rem;
+            border-radius: 6px;
+            color: var(--ink);
+            margin: 0.75rem 0 1rem 0;
+        }
+
+        div[data-testid="stTextInput"] input,
+        div[data-testid="stTextArea"] textarea,
+        div[data-testid="stNumberInput"] input,
+        div[data-baseweb="select"] > div {
+            background: __INPUT_BG__;
+            color: __INPUT_TEXT__;
+            border-color: var(--line);
+        }
+
+        h1, h2, h3, h4, h5, h6, p, label, span {
+            color: var(--ink);
+        }
+        </style>
+        """
+        .replace("__INK__", ink)
+        .replace("__MUTED__", muted)
+        .replace("__LINE__", line)
+        .replace("__APP_BACKGROUND__", app_background)
+        .replace("__HERO_BACKGROUND__", hero_background)
+        .replace("__PANEL__", panel)
+        .replace("__INPUT_BG__", input_bg)
+        .replace("__INPUT_TEXT__", input_text)
+    )
+    st.markdown(css, unsafe_allow_html=True)
+
+
+def hero(title: str, subtitle: str) -> None:
+    st.markdown(
+        f"""
+        <div class="hero">
+            <div class="hero-title">{title}</div>
+            <div class="hero-subtitle">{subtitle}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def load_config() -> dict:
+    with CONFIG_PATH.open("r", encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def save_config(config: dict) -> None:
+    with CONFIG_PATH.open("w", encoding="utf-8") as f:
+        yaml.safe_dump(config, f, sort_keys=False, allow_unicode=False)
+
+
+def ensure_tracker() -> None:
+    ensure_dirs()
+    if not TRACKER_PATH.exists():
+        with TRACKER_PATH.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=TRACKER_COLUMNS)
+            writer.writeheader()
+    if not CHALLENGE_PATH.exists():
+        with CHALLENGE_PATH.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=CHALLENGE_COLUMNS)
+            writer.writeheader()
+
+
+def read_tracker() -> list[dict]:
+    ensure_tracker()
+    with TRACKER_PATH.open("r", newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def write_tracker(rows: list[dict]) -> None:
+    ensure_tracker()
+    with TRACKER_PATH.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=TRACKER_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def read_challenges() -> list[dict]:
+    ensure_tracker()
+    with CHALLENGE_PATH.open("r", newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def write_challenges(rows: list[dict]) -> None:
+    ensure_tracker()
+    with CHALLENGE_PATH.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=CHALLENGE_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def add_challenge(platform: str, company: str, title: str, url: str, challenge_type: str, notes: str) -> None:
+    rows = read_challenges()
+    rows.append(
+        {
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+            "status": "waiting",
+            "platform": platform,
+            "company": company,
+            "title": title,
+            "url": url,
+            "challenge_type": challenge_type,
+            "notes": notes,
+        }
+    )
+    write_challenges(rows)
+
+
+def add_job(title: str, company: str, location: str, salary: str, url: str, notes: str) -> int:
+    job = Job(title, company, location, salary, url, notes)
+    score = score_job(job)
+    rows = read_tracker()
+    rows.append(
+        {
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+            "status": "new",
+            "score": str(score),
+            "title": title,
+            "company": company,
+            "location": location,
+            "salary": salary,
+            "url": url,
+            "notes": notes,
+        }
+    )
+    write_tracker(rows)
+    return score
+
+
+def rerank_jobs() -> list[dict]:
+    rows = read_tracker()
+    for row in rows:
+        job = Job(
+            row.get("title", ""),
+            row.get("company", ""),
+            row.get("location", ""),
+            row.get("salary", ""),
+            row.get("url", ""),
+            row.get("notes", ""),
+        )
+        row["score"] = str(score_job(job))
+    rows.sort(key=lambda row: int(row.get("score") or 0), reverse=True)
+    write_tracker(rows)
+    return rows
+
+
+def create_draft(company: str, role: str) -> Path:
+    class Args:
+        pass
+
+    args = Args()
+    args.company = company
+    args.role = role
+
+    before = set(DRAFTS_DIR.glob("*.txt")) if DRAFTS_DIR.exists() else set()
+    draft_application(args)
+    after = set(DRAFTS_DIR.glob("*.txt"))
+    new_files = sorted(after - before, key=lambda path: path.stat().st_mtime, reverse=True)
+    if new_files:
+        return new_files[0]
+    return max(DRAFTS_DIR.glob("*.txt"), key=lambda path: path.stat().st_mtime)
+
+
+def csv_download(rows: list[dict]) -> str:
+    lines = []
+    lines.append(",".join(TRACKER_COLUMNS))
+    for row in rows:
+        values = []
+        for col in TRACKER_COLUMNS:
+            value = str(row.get(col, "")).replace('"', '""')
+            values.append(f'"{value}"')
+        lines.append(",".join(values))
+    return "\n".join(lines)
+
+
+ensure_dirs()
+ensure_tracker()
+config = load_config()
+appearance = config.setdefault("appearance", {})
+theme_options = ["Light", "Dark"]
+current_theme = appearance.get("theme_mode", "Light")
+if current_theme not in theme_options:
+    current_theme = "Light"
+inject_styles(current_theme)
+
+st.sidebar.title("Job Assistant")
+st.sidebar.caption("Java fresher applications")
+selected_theme = st.sidebar.radio(
+    "Theme",
+    theme_options,
+    index=theme_options.index(current_theme),
+    horizontal=True,
+)
+if selected_theme != current_theme:
+    appearance["theme_mode"] = selected_theme
+    save_config(config)
+    st.rerun()
+st.sidebar.write(f"Candidate: **{config['candidate']['name']}**")
+st.sidebar.write(f"Expected CTC: **{config['default_answers']['expected_ctc']}**")
+st.sidebar.write("Locations: **Karnataka, Tamil Nadu, Andhra Pradesh**")
+st.sidebar.markdown(
+    """
+    <span class="status-pill">Auto-search ready</span>
+    <span class="status-pill">Tracker active</span>
+    """,
+    unsafe_allow_html=True,
+)
+
+tabs = st.tabs(["Dashboard", "Automation", "Platforms", "Search", "Tracker", "Challenges", "Draft", "Profile", "Ideas", "Settings"])
+
+with tabs[0]:
+    hero(
+        "Java Fresher Job Assistant",
+        "Search, rank, track, and draft applications for Java developer roles across Karnataka, Tamil Nadu, and Andhra Pradesh.",
+    )
+    rows = read_tracker()
+    applied = len([row for row in rows if row.get("status") == "applied"])
+    shortlisted = len([row for row in rows if row.get("status") == "shortlisted"])
+    drafts = len(list(DRAFTS_DIR.glob("*.txt"))) if DRAFTS_DIR.exists() else 0
+
+    st.header("Application Dashboard")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Tracked jobs", len(rows))
+    c2.metric("Applied", applied)
+    c3.metric("Shortlisted", shortlisted)
+    c4.metric("Drafts", drafts)
+
+    st.subheader("Default Answers")
+    st.table(
+        {
+            "Field": list(config["default_answers"].keys()),
+            "Answer": list(config["default_answers"].values()),
+        }
+    )
+
+    st.subheader("Best Saved Matches")
+    ranked = sorted(rows, key=lambda row: int(row.get("score") or 0), reverse=True)
+    st.dataframe(ranked[:10], use_container_width=True, hide_index=True)
+
+with tabs[1]:
+    hero("Automation", "Run repeated job-search cycles and continue with roles that match your saved rules.")
+    automation = config.setdefault("automation", {})
+    preferences = config["preferences"]
+
+    st.subheader("Auto-Apply Policy")
+    preferences["auto_apply"] = st.toggle(
+        "Auto-apply to matching jobs",
+        value=bool(preferences.get("auto_apply", True)),
+    )
+    automation["no_per_job_permission_required"] = st.toggle(
+        "Do not ask permission for every matching job",
+        value=bool(automation.get("no_per_job_permission_required", True)),
+    )
+    automation["allowed_to_submit_when_truthful_answers_known"] = st.toggle(
+        "Submit when all truthful answers are known and the portal allows it",
+        value=bool(automation.get("allowed_to_submit_when_truthful_answers_known", True)),
+    )
+    automation["skip_jobs_requiring_otp_or_captcha"] = st.toggle(
+        "Skip jobs that require OTP or CAPTCHA",
+        value=bool(automation.get("skip_jobs_requiring_otp_or_captcha", True)),
+    )
+    automation["allow_manual_captcha_entry"] = st.toggle(
+        "Allow manual CAPTCHA handling",
+        value=bool(automation.get("allow_manual_captcha_entry", True)),
+    )
+    automation["minimum_match_score"] = st.slider(
+        "Minimum match score",
+        min_value=0,
+        max_value=100,
+        value=int(automation.get("minimum_match_score", 70)),
+    )
+    automation["cycle_minutes"] = st.number_input(
+        "Search cycle minutes",
+        min_value=15,
+        value=int(automation.get("cycle_minutes", 120)),
+        step=15,
+    )
+
+    st.subheader("Required Stops")
+    stops = automation.get(
+        "stop_for",
+        ["OTP", "CAPTCHA", "Payment", "Unknown truthful answer", "Portal automation block"],
+    )
+    st.write(", ".join(stops))
+
+    st.markdown(
+        """
+        <div class="notice">
+        The app can continue applying to jobs that do not ask for OTP/CAPTCHA. When a job asks for those, it should skip it or put it in the Challenges tab for manual handling.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    col1, col2 = st.columns(2)
+    if col1.button("Save Automation Policy"):
+        save_config(config)
+        st.success("Automation policy saved.")
+    if col2.button("Run Auto Search Cycle"):
+        for _, url in make_search_urls():
+            webbrowser.open(url)
+        st.success("Opened all matching job searches. Apply using saved browser sessions and profile details.")
+
+    rows = rerank_jobs()
+    eligible = [
+        row
+        for row in rows
+        if int(row.get("score") or 0) >= int(automation.get("minimum_match_score", 70))
+        and row.get("status") in {"new", "pending", ""}
+    ]
+    st.subheader("Eligible Saved Jobs")
+    st.dataframe(eligible, use_container_width=True, hide_index=True)
+
+with tabs[2]:
+    hero("Job Platforms", "Open login and profile pages for the portals you use most.")
+    st.write("Use these links to log in once. Let your browser or password manager save the credentials.")
+
+    for platform in config.get("platforms", []):
+        st.subheader(platform["name"])
+        c1, c2, c3 = st.columns([1, 1, 3])
+        if c1.button("Login", key=f"login-{platform['name']}"):
+            webbrowser.open(platform["login_url"])
+            st.toast(f"Opened {platform['name']} login")
+        if c2.button("Profile", key=f"profile-{platform['name']}"):
+            webbrowser.open(platform["profile_url"])
+            st.toast(f"Opened {platform['name']} profile")
+        c3.markdown(f"[Login page]({platform['login_url']})  |  [Profile page]({platform['profile_url']})")
+
+    st.markdown(
+        """
+        <div class="notice">
+        For safety, do not type job-portal passwords into this app. Save them in your browser or password manager.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+with tabs[3]:
+    hero("Targeted Searches", "Open Java fresher searches across the configured states and portals.")
+    st.write("Open these searches after logging into each portal in your browser.")
+    urls = make_search_urls()
+    for label, url in urls:
+        left, right = st.columns([3, 1])
+        left.markdown(f"**{label}**  \n[{url}]({url})")
+        if right.button("Open", key=f"open-{label}"):
+            webbrowser.open(url)
+            st.toast(f"Opened {label}")
+
+    if st.button("Open All Searches"):
+        for _, url in urls:
+            webbrowser.open(url)
+        st.success("Opened all targeted searches in your default browser.")
+
+with tabs[4]:
+    hero("Application Tracker", "Save jobs, rank them by match score, and track where each application stands.")
+    with st.form("add-job-form"):
+        c1, c2 = st.columns(2)
+        title = c1.text_input("Job title", value="Java Developer Fresher")
+        company = c2.text_input("Company")
+        location = c1.text_input("Location", value="Bengaluru, Karnataka")
+        salary = c2.text_input("Salary", value="3-4 LPA")
+        url = st.text_input("Job URL")
+        notes = st.text_area("Notes", height=80)
+        submitted = st.form_submit_button("Add Job")
+        if submitted:
+            if not title or not company or not url:
+                st.error("Job title, company, and URL are required.")
+            else:
+                score = add_job(title, company, location, salary, url, notes)
+                st.success(f"Added job with match score {score}.")
+
+    col_a, col_b = st.columns([1, 1])
+    if col_a.button("Re-rank Jobs"):
+        rows = rerank_jobs()
+        st.success("Jobs re-ranked.")
+    rows = read_tracker()
+    edited_rows = st.data_editor(
+        rows,
+        use_container_width=True,
+        hide_index=True,
+        num_rows="dynamic",
+        key="tracker-editor",
+    )
+    if col_b.button("Save Tracker Changes"):
+        write_tracker(edited_rows)
+        st.success("Tracker saved.")
+
+    st.download_button(
+        "Download Tracker CSV",
+        data=csv_download(read_tracker()),
+        file_name="applications.csv",
+        mime="text/csv",
+    )
+
+with tabs[5]:
+    hero("Challenges", "Track OTP, CAPTCHA, or manual-answer cases while the assistant continues with easier applications.")
+    st.write("Use this when a portal asks for OTP, CAPTCHA, or another manual step.")
+
+    with st.form("challenge-form"):
+        c1, c2 = st.columns(2)
+        platform = c1.selectbox("Platform", ["Naukri", "LinkedIn", "Indeed", "Foundit", "Company Website"])
+        challenge_type = c2.selectbox("Challenge type", ["CAPTCHA", "OTP", "Unknown truthful answer", "Portal block"])
+        company = c1.text_input("Company", key="challenge-company")
+        title = c2.text_input("Job title", value="Java Developer Fresher", key="challenge-title")
+        url = st.text_input("Application URL", key="challenge-url")
+        notes = st.text_area("Notes", key="challenge-notes")
+        if st.form_submit_button("Add Challenge"):
+            add_challenge(platform, company, title, url, challenge_type, notes)
+            st.success("Challenge added. The assistant should continue with other jobs.")
+
+    challenge_rows = read_challenges()
+    edited_challenges = st.data_editor(
+        challenge_rows,
+        use_container_width=True,
+        hide_index=True,
+        num_rows="dynamic",
+        key="challenge-editor",
+    )
+    if st.button("Save Challenges"):
+        write_challenges(edited_challenges)
+        st.success("Challenges saved.")
+
+with tabs[6]:
+    hero("Application Draft", "Generate a short tailored cover letter from your saved resume profile.")
+    role = st.text_input("Role", value="Java Developer Fresher")
+    company = st.text_input("Company name", key="draft-company")
+    if st.button("Generate Draft"):
+        if not company:
+            st.error("Company name is required.")
+        else:
+            path = create_draft(company, role)
+            st.success(f"Draft created: {path}")
+            st.text_area("Draft", value=path.read_text(encoding="utf-8"), height=360)
+
+    st.subheader("Previous Drafts")
+    draft_files = sorted(DRAFTS_DIR.glob("*.txt"), key=lambda path: path.stat().st_mtime, reverse=True)
+    for path in draft_files[:10]:
+        with st.expander(path.name):
+            st.text(path.read_text(encoding="utf-8"))
+
+with tabs[7]:
+    hero("Resume Profile", "Review or refresh the extracted text from your resume.")
+    uploaded_resume = st.file_uploader("Upload resume PDF", type=["pdf"])
+    if uploaded_resume is not None and st.button("Extract Uploaded Resume"):
+        temp_resume = DRAFTS_DIR / "uploaded_resume.pdf"
+        temp_resume.write_bytes(uploaded_resume.getvalue())
+        text = extract_pdf_text(str(temp_resume))
+        PROFILE_PATH.write_text(text, encoding="utf-8")
+        st.success("Uploaded resume extracted.")
+
+    if st.button("Extract Resume Again"):
+        try:
+            build_profile()
+            st.success("Resume profile refreshed.")
+        except FileNotFoundError as exc:
+            st.error(str(exc))
+    if PROFILE_PATH.exists():
+        st.text_area("Extracted resume text", PROFILE_PATH.read_text(encoding="utf-8"), height=480)
+    else:
+        st.warning("Profile not extracted yet. Click Extract Resume Again.")
+
+with tabs[8]:
+    hero("Feature Ideas", "Useful upgrades that would make this assistant stronger for real job hunting.")
+
+    ideas = [
+        {
+            "Feature": "Resume fit score",
+            "Why it helps": "Compare each job description with your resume and show what skills are missing.",
+            "Priority": "High",
+        },
+        {
+            "Feature": "Company blacklist / whitelist",
+            "Why it helps": "Avoid training institutes, unpaid roles, bond-heavy jobs, or companies you do not want.",
+            "Priority": "High",
+        },
+        {
+            "Feature": "Follow-up reminders",
+            "Why it helps": "Remind you 5-7 days after applying so you can send polite follow-up messages.",
+            "Priority": "High",
+        },
+        {
+            "Feature": "Custom resume versions",
+            "Why it helps": "Keep Java, Spring Boot, frontend, and Python resume variants ready for different roles.",
+            "Priority": "Medium",
+        },
+        {
+            "Feature": "Interview prep from job description",
+            "Why it helps": "Generate likely Java/OOP/Spring/MySQL questions for each saved job.",
+            "Priority": "Medium",
+        },
+        {
+            "Feature": "Application analytics",
+            "Why it helps": "Show applied count, response rate, portal performance, city-wise success, and weekly progress.",
+            "Priority": "Medium",
+        },
+        {
+            "Feature": "Email template generator",
+            "Why it helps": "Create recruiter messages for LinkedIn, email, and referral requests.",
+            "Priority": "Medium",
+        },
+    ]
+    st.dataframe(ideas, use_container_width=True, hide_index=True)
+    st.markdown(
+        """
+        <div class="notice">
+        Best next build: add resume fit scoring plus a company blacklist. Those two reduce wasted applications and make the automation much smarter.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+with tabs[9]:
+    hero("Settings", "Edit profile details, default answers, target roles, and location preferences.")
+    st.subheader("Candidate")
+    candidate = config["candidate"]
+    candidate["name"] = st.text_input("Name", value=candidate.get("name", ""))
+    candidate["phone"] = st.text_input("Phone", value=candidate.get("phone", ""))
+    candidate["email"] = st.text_input("Email", value=candidate.get("email", ""))
+    candidate["linkedin"] = st.text_input("LinkedIn", value=candidate.get("linkedin", ""))
+    candidate["github"] = st.text_input("GitHub", value=candidate.get("github", ""))
+    candidate["resume_path"] = st.text_input("Resume path", value=candidate.get("resume_path", ""))
+
+    st.subheader("Default Answers")
+    answers = config["default_answers"]
+    answers["notice_period"] = st.text_input("Notice period", value=answers.get("notice_period", "Immediate"))
+    answers["willing_to_relocate"] = st.selectbox(
+        "Willing to relocate",
+        options=["Yes", "No"],
+        index=0 if answers.get("willing_to_relocate", "Yes") == "Yes" else 1,
+    )
+    answers["work_mode"] = st.text_input("Work mode", value=answers.get("work_mode", ""))
+    answers["current_ctc"] = st.text_input("Current CTC", value=answers.get("current_ctc", ""))
+    answers["expected_ctc"] = st.text_input("Expected CTC", value=answers.get("expected_ctc", ""))
+    answers["work_authorization"] = st.text_input("Work authorization", value=answers.get("work_authorization", ""))
+
+    st.subheader("Preferences")
+    preferences = config["preferences"]
+    preferences["roles"] = [
+        item.strip()
+        for item in st.text_area("Roles", value="\n".join(preferences.get("roles", []))).splitlines()
+        if item.strip()
+    ]
+    preferences["locations"] = [
+        item.strip()
+        for item in st.text_area("States", value="\n".join(preferences.get("locations", []))).splitlines()
+        if item.strip()
+    ]
+    preferences["cities"] = [
+        item.strip()
+        for item in st.text_area("Cities", value="\n".join(preferences.get("cities", []))).splitlines()
+        if item.strip()
+    ]
+    preferences["expected_ctc_lpa_min"] = st.number_input(
+        "Minimum expected CTC LPA",
+        min_value=0,
+        value=int(preferences.get("expected_ctc_lpa_min", 3)),
+    )
+    preferences["expected_ctc_lpa_max"] = st.number_input(
+        "Maximum expected CTC LPA",
+        min_value=0,
+        value=int(preferences.get("expected_ctc_lpa_max", 4)),
+    )
+
+    if st.button("Save Settings"):
+        save_config(config)
+        st.success("Settings saved.")

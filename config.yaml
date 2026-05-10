@@ -1,0 +1,85 @@
+candidate:
+  name: "Venkata Shiva M"
+  phone: "+91 8056611134"
+  email: "venkatashivam.26.career@gmail.com"
+  linkedin: "venkatashiva˜m"
+  github: "VenkatashivaM27"
+  resume_path: "C:\\Users\\venka\\OneDrive\\Desktop\\Resume\\Venkata Shiva M (2).pdf"
+
+preferences:
+  roles:
+    - "Java Developer"
+    - "Java Developer Fresher"
+    - "Backend Java Developer"
+    - "Spring Boot Developer"
+    - "Software Developer Java"
+  experience:
+    - "fresher"
+    - "entry level"
+    - "0 years"
+    - "0-1 years"
+    - "graduate trainee"
+  locations:
+    - "Karnataka"
+    - "Tamil Nadu"
+    - "Andhra Pradesh"
+  cities:
+    - "Bengaluru"
+    - "Mysuru"
+    - "Mangalore"
+    - "Chennai"
+    - "Coimbatore"
+    - "Madurai"
+    - "Hyderabad"
+    - "Vijayawada"
+    - "Visakhapatnam"
+  expected_ctc_lpa_min: 3
+  expected_ctc_lpa_max: 4
+  job_type: "Full-time"
+  auto_apply: true
+
+automation:
+  no_per_job_permission_required: true
+  cycle_minutes: 120
+  minimum_match_score: 70
+  allowed_to_submit_when_truthful_answers_known: true
+  skip_jobs_requiring_otp_or_captcha: true
+  allow_manual_captcha_entry: true
+  stop_for:
+    - "OTP"
+    - "CAPTCHA"
+    - "Payment"
+    - "Unknown truthful answer"
+    - "Portal automation block"
+
+default_answers:
+  current_ctc: "Fresher / 0 LPA"
+  expected_ctc: "3-4 LPA"
+  notice_period: "Immediate"
+  willing_to_relocate: "Yes"
+  work_mode: "Work from office, hybrid, or remote"
+  work_authorization: "Authorized to work in India"
+
+search:
+  portals:
+    naukri: true
+    linkedin: true
+    indeed: true
+    foundit: true
+
+platforms:
+  - name: "Naukri"
+    login_url: "https://www.naukri.com/nlogin/login"
+    profile_url: "https://www.naukri.com/mnjuser/profile"
+  - name: "LinkedIn"
+    login_url: "https://www.linkedin.com/login"
+    profile_url: "https://www.linkedin.com/in/"
+  - name: "Indeed"
+    login_url: "https://secure.indeed.com/auth"
+    profile_url: "https://profile.indeed.com/"
+  - name: "Foundit"
+    login_url: "https://www.foundit.in/seeker/login"
+    profile_url: "https://www.foundit.in/seeker/profile"
+
+appearance:
+  theme_mode: "Light"
