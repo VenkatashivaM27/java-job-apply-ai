@@ -1,3 +1,4 @@
 PyMuPDF
 PyYAML
 streamlit
+playwright

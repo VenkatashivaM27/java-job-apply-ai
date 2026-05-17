@@ -41,6 +41,15 @@ APPLIED_COLUMNS = [
     "source",
     "notes",
 ]
+BOT_EVENT_COLUMNS = [
+    "created_at",
+    "company",
+    "title",
+    "location",
+    "url",
+    "status",
+    "reason",
+]
 
 
 st.set_page_config(
@@ -325,6 +334,20 @@ def ensure_database() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS apply_bot_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                company TEXT,
+                title TEXT,
+                location TEXT,
+                url TEXT,
+                status TEXT NOT NULL,
+                reason TEXT
+            )
+            """
+        )
         conn.commit()
 
 
@@ -365,6 +388,31 @@ def read_applied_jobs() -> list[dict]:
             """
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+def read_bot_events(limit: int = 100) -> list[dict]:
+    ensure_database()
+    with db_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT created_at, company, title, location, url, status, reason
+            FROM apply_bot_events
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def bot_event_stats() -> dict[str, int]:
+    events = read_bot_events(limit=500)
+    return {
+        "applied": len([row for row in events if row.get("status") == "applied"]),
+        "skipped": len([row for row in events if row.get("status") == "skipped"]),
+        "blocked": len([row for row in events if row.get("status") == "blocked"]),
+        "errors": len([row for row in events if row.get("status") == "error"]),
+    }
 
 
 def applied_db_stats() -> dict[str, int]:
@@ -903,6 +951,25 @@ with tabs[5]:
         file_name="applied_jobs.csv",
         mime="text/csv",
     )
+
+    st.subheader("Playwright Bot Activity")
+    bot_events = read_bot_events()
+    bot_stats = bot_event_stats()
+    b1, b2, b3, b4 = st.columns(4)
+    b1.metric("Bot applied", bot_stats["applied"])
+    b2.metric("Skipped", bot_stats["skipped"])
+    b3.metric("Blocked", bot_stats["blocked"])
+    b4.metric("Errors", bot_stats["errors"])
+    if bot_events:
+        st.dataframe(bot_events, use_container_width=True, hide_index=True)
+        st.download_button(
+            "Download Bot Activity CSV",
+            data=csv_download(bot_events),
+            file_name="apply_bot_activity.csv",
+            mime="text/csv",
+        )
+    else:
+        st.info("No Playwright bot activity recorded yet. Run the local apply bot to populate this table.")
 
 with tabs[6]:
     hero("Challenges", "Track OTP, CAPTCHA, or manual-answer cases while the assistant continues with easier applications.")

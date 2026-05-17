@@ -1,0 +1,81 @@
+candidate:
+  name: "Venkata Shiva M"
+  first_name: "Venkata Shiva"
+  last_name: "M"
+  phone: "+91 8056611134"
+  email: "venkatashivam.26.career@gmail.com"
+  linkedin: "https://www.linkedin.com/in/venkatashiva"
+  github: "https://github.com/VenkatashivaM27"
+  resume_path: "C:\\Users\\venka\\OneDrive\\Desktop\\Resume\\Venkata Shiva M (2).pdf"
+
+targets:
+  roles:
+    - "Java Developer"
+    - "Java Developer Fresher"
+    - "Backend Java Developer"
+    - "Spring Boot Developer"
+    - "Software Engineer Java"
+    - "Associate Software Engineer"
+  locations:
+    - "Karnataka"
+    - "Tamil Nadu"
+    - "Andhra Pradesh"
+    - "Bengaluru"
+    - "Chennai"
+    - "Hyderabad"
+    - "Mysuru"
+    - "Coimbatore"
+    - "Vijayawada"
+    - "Visakhapatnam"
+  salary: "3-4 LPA"
+  max_applications_per_run: 20
+
+answers:
+  notice_period: "Immediate"
+  current_ctc: "Fresher / 0 LPA"
+  expected_ctc: "3-4 LPA"
+  willing_to_relocate: "Yes"
+  work_mode: "Work from office, hybrid, or remote"
+  work_authorization: "Authorized to work in India"
+  experience: "Fresher"
+  years_of_experience: "0"
+
+safety:
+  auto_submit: true
+  stop_for_otp: true
+  stop_for_captcha: true
+  stop_for_unknown_required_questions: true
+  stop_for_payment: true
+  require_matching_role: true
+
+companies:
+  - name: "Cognizant"
+    url: "https://careers.cognizant.com/global-en/jobs/"
+  - name: "Genpact"
+    url: "https://genpact.taleo.net/careersection/sgy_external_career_section/jobsearch.ftl"
+  - name: "Accenture"
+    url: "https://www.accenture.com/in-en/careers/jobsearch"
+  - name: "Infosys"
+    url: "https://career.infosys.com/joblist"
+  - name: "Wipro"
+    url: "https://careers.wipro.com/careers-home/jobs"
+  - name: "TCS"
+    url: "https://ibegin.tcs.com/iBegin/jobs/search"
+  - name: "HCLTech"
+    url: "https://www.hcltech.com/careers/Careers-in-india"
+  - name: "Capgemini"
+    url: "https://www.capgemini.com/in-en/careers/job-search/"
+  - name: "LTIMindtree"
+    url: "https://www.ltimindtree.com/careers/"
+  - name: "Tech Mahindra"
+    url: "https://www.techmahindra.com/en-in/careers/"
+
+portals:
+  - name: "LinkedIn"
+    url: "https://www.linkedin.com/jobs/search/?keywords=Java%20Developer%20Fresher&location=India"
+  - name: "Naukri"
+    url: "https://www.naukri.com/java-developer-fresher-jobs"
+  - name: "Indeed"
+    url: "https://in.indeed.com/jobs?q=Java+Developer+Fresher&l=India"
+  - name: "Foundit"
+    url: "https://www.foundit.in/srp/results?query=Java%20Developer%20Fresher"
