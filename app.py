@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import csv
+import json
 import re
+import sqlite3
 import webbrowser
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
+from time import time
 
 import streamlit as st
+import streamlit.components.v1 as components
 import yaml
 
 from job_agent import (
@@ -25,6 +29,18 @@ from job_agent import (
     make_search_urls,
     score_job,
 )
+
+DB_PATH = TRACKER_PATH.parent / "job_assistant.db"
+APPLIED_COLUMNS = [
+    "applied_at",
+    "company",
+    "title",
+    "location",
+    "salary",
+    "url",
+    "source",
+    "notes",
+]
 
 
 st.set_page_config(
@@ -155,6 +171,15 @@ def inject_styles(theme_mode: str) -> None:
             box-shadow: 0 8px 24px rgba(15, 23, 42, 0.10);
         }
 
+        .stButton > button[kind="primary"] {
+            min-height: 3.1rem;
+            font-size: 1.05rem;
+            font-weight: 750;
+            background: #0f766e;
+            color: #ffffff;
+            border-color: #0f766e;
+        }
+
         .stDataFrame,
         div[data-testid="stDataEditor"] {
             animation: riseIn 420ms ease-out both;
@@ -222,6 +247,36 @@ def hero(title: str, subtitle: str) -> None:
     )
 
 
+def client_open_urls(urls: list[str], key: str) -> None:
+    payload = json.dumps(urls)
+    components.html(
+        f"""
+        <script>
+        const urls = {payload};
+        const marker = "job_assistant_opened_{key}";
+        if (!sessionStorage.getItem(marker)) {{
+            sessionStorage.setItem(marker, "1");
+            urls.forEach((url, index) => {{
+                setTimeout(() => window.open(url, "_blank"), index * 350);
+            }});
+        }}
+        </script>
+        """,
+        height=0,
+    )
+
+
+def client_refresh(seconds: int) -> None:
+    components.html(
+        f"""
+        <script>
+        setTimeout(() => window.parent.location.reload(), {seconds * 1000});
+        </script>
+        """,
+        height=0,
+    )
+
+
 def load_config() -> dict:
     with CONFIG_PATH.open("r", encoding="utf-8") as f:
         return yaml.safe_load(f)
@@ -242,6 +297,92 @@ def ensure_tracker() -> None:
         with CHALLENGE_PATH.open("w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=CHALLENGE_COLUMNS)
             writer.writeheader()
+    ensure_database()
+
+
+def db_connection() -> sqlite3.Connection:
+    ensure_dirs()
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def ensure_database() -> None:
+    ensure_dirs()
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS applied_jobs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                applied_at TEXT NOT NULL,
+                company TEXT NOT NULL,
+                title TEXT NOT NULL,
+                location TEXT,
+                salary TEXT,
+                url TEXT UNIQUE,
+                source TEXT,
+                notes TEXT
+            )
+            """
+        )
+        conn.commit()
+
+
+def record_applied_job(row: dict, source: str = "tracker") -> None:
+    ensure_database()
+    url = row.get("url", "").strip()
+    if not url:
+        url = f"manual:{row.get('company', '')}:{row.get('title', '')}:{datetime.now().isoformat(timespec='seconds')}"
+    with db_connection() as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO applied_jobs
+            (applied_at, company, title, location, salary, url, source, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                datetime.now().isoformat(timespec="seconds"),
+                row.get("company", "").strip() or "Unknown",
+                row.get("title", "").strip() or "Java Developer Fresher",
+                row.get("location", "").strip(),
+                row.get("salary", "").strip(),
+                url,
+                source,
+                row.get("notes", "").strip(),
+            ),
+        )
+        conn.commit()
+
+
+def read_applied_jobs() -> list[dict]:
+    ensure_database()
+    with db_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT applied_at, company, title, location, salary, url, source, notes
+            FROM applied_jobs
+            ORDER BY applied_at DESC
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def applied_db_stats() -> dict[str, int]:
+    rows = read_applied_jobs()
+    today = datetime.now().date()
+    week_start = today - timedelta(days=today.weekday())
+
+    def applied_date(row: dict) -> datetime.date | None:
+        try:
+            return datetime.fromisoformat(row.get("applied_at", "")).date()
+        except ValueError:
+            return None
+
+    return {
+        "total": len(rows),
+        "today": len([row for row in rows if applied_date(row) == today]),
+        "this_week": len([row for row in rows if (applied_date(row) or today) >= week_start]),
+    }
 
 
 def read_tracker() -> list[dict]:
@@ -356,6 +497,39 @@ def csv_download(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def applied_csv_download(rows: list[dict]) -> str:
+    lines = [",".join(APPLIED_COLUMNS)]
+    for row in rows:
+        values = []
+        for col in APPLIED_COLUMNS:
+            value = str(row.get(col, "")).replace('"', '""')
+            values.append(f'"{value}"')
+        lines.append(",".join(values))
+    return "\n".join(lines)
+
+
+def applied_stats(rows: list[dict]) -> dict[str, int]:
+    now = datetime.now()
+    today = now.date()
+    week_start = today - timedelta(days=today.weekday())
+    applied_rows = [row for row in rows if row.get("status") == "applied"]
+
+    def created_date(row: dict) -> datetime.date | None:
+        try:
+            return datetime.fromisoformat(row.get("created_at", "")).date()
+        except ValueError:
+            return None
+
+    return {
+        "total": len(applied_rows),
+        "today": len([row for row in applied_rows if created_date(row) == today]),
+        "this_week": len([row for row in applied_rows if (created_date(row) or today) >= week_start]),
+        "pending": len([row for row in rows if row.get("status") in {"new", "pending", ""}]),
+        "shortlisted": len([row for row in rows if row.get("status") == "shortlisted"]),
+        "challenges": len(read_challenges()),
+    }
+
+
 ensure_dirs()
 ensure_tracker()
 config = load_config()
@@ -389,7 +563,7 @@ st.sidebar.markdown(
     unsafe_allow_html=True,
 )
 
-tabs = st.tabs(["Dashboard", "Automation", "Platforms", "Search", "Tracker", "Challenges", "Draft", "Profile", "Ideas", "Settings"])
+tabs = st.tabs(["Dashboard", "Automation", "Platforms", "Search", "Tracker", "Applied Jobs", "Challenges", "Draft", "Profile", "Ideas", "Settings"])
 
 with tabs[0]:
     hero(
@@ -397,16 +571,47 @@ with tabs[0]:
         "Search, rank, track, and draft applications for Java developer roles across Karnataka, Tamil Nadu, and Andhra Pradesh.",
     )
     rows = read_tracker()
-    applied = len([row for row in rows if row.get("status") == "applied"])
-    shortlisted = len([row for row in rows if row.get("status") == "shortlisted"])
+    stats = applied_stats(rows)
+    db_stats = applied_db_stats()
     drafts = len(list(DRAFTS_DIR.glob("*.txt"))) if DRAFTS_DIR.exists() else 0
 
     st.header("Application Dashboard")
+    st.subheader("Quick Start")
+    q1, q2, q3 = st.columns([1, 1, 2])
+    if q1.button("Start Applying Now", type="primary", key="dashboard-start"):
+        if "auto_apply_running" not in st.session_state:
+            st.session_state.auto_apply_running = False
+        if "auto_apply_next_cycle" not in st.session_state:
+            st.session_state.auto_apply_next_cycle = 0.0
+        if "auto_apply_cycle_count" not in st.session_state:
+            st.session_state.auto_apply_cycle_count = 0
+        st.session_state.auto_apply_running = True
+        st.session_state.auto_apply_next_cycle = 0.0
+        st.session_state.auto_apply_cycle_count = 0
+        client_open_urls([url for _, url in make_search_urls()], f"dashboard_{int(time())}")
+        st.success("Started. Job searches are opening in new tabs.")
+    if q2.button("Stop", key="dashboard-stop"):
+        st.session_state.auto_apply_running = False
+        st.session_state.auto_apply_next_cycle = 0.0
+        st.success("Stopped.")
+    q3.markdown("Use **Automation** tab for full controls. OTP/CAPTCHA jobs are skipped or tracked in Challenges.")
+
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Tracked jobs", len(rows))
-    c2.metric("Applied", applied)
-    c3.metric("Shortlisted", shortlisted)
+    c2.metric("Applied", db_stats["total"])
+    c3.metric("Applied today", db_stats["today"])
     c4.metric("Drafts", drafts)
+
+    c5, c6, c7, c8 = st.columns(4)
+    c5.metric("Applied this week", db_stats["this_week"])
+    c6.metric("Pending", stats["pending"])
+    c7.metric("Shortlisted", stats["shortlisted"])
+    c8.metric("Challenges", stats["challenges"])
+
+    st.subheader("Application Goal")
+    weekly_goal = st.number_input("Weekly application goal", min_value=1, value=50, step=5)
+    progress = min(db_stats["this_week"] / weekly_goal, 1.0)
+    st.progress(progress, text=f"{db_stats['this_week']} of {weekly_goal} applications this week")
 
     st.subheader("Default Answers")
     st.table(
@@ -480,9 +685,45 @@ with tabs[1]:
         save_config(config)
         st.success("Automation policy saved.")
     if col2.button("Run Auto Search Cycle"):
-        for _, url in make_search_urls():
-            webbrowser.open(url)
+        cycle_key = str(int(time()))
+        client_open_urls([url for _, url in make_search_urls()], cycle_key)
         st.success("Opened all matching job searches. Apply using saved browser sessions and profile details.")
+
+    st.subheader("Start / Stop")
+    st.write("Start keeps launching matching search cycles until you stop it.")
+    if "auto_apply_running" not in st.session_state:
+        st.session_state.auto_apply_running = False
+    if "auto_apply_next_cycle" not in st.session_state:
+        st.session_state.auto_apply_next_cycle = 0.0
+    if "auto_apply_cycle_count" not in st.session_state:
+        st.session_state.auto_apply_cycle_count = 0
+
+    start_col, stop_col, status_col = st.columns([1, 1, 2])
+    if start_col.button("Start Applying", type="primary"):
+        st.session_state.auto_apply_running = True
+        st.session_state.auto_apply_next_cycle = 0.0
+        st.session_state.auto_apply_cycle_count = 0
+        st.rerun()
+    if stop_col.button("Stop"):
+        st.session_state.auto_apply_running = False
+        st.session_state.auto_apply_next_cycle = 0.0
+        st.success("Automation stopped.")
+
+    if st.session_state.auto_apply_running:
+        now = time()
+        cycle_minutes = int(automation.get("cycle_minutes", 120))
+        if now >= float(st.session_state.auto_apply_next_cycle):
+            st.session_state.auto_apply_cycle_count += 1
+            cycle_key = f"{st.session_state.auto_apply_cycle_count}_{int(now)}"
+            client_open_urls([url for _, url in make_search_urls()], cycle_key)
+            st.session_state.auto_apply_next_cycle = now + (cycle_minutes * 60)
+            st.success(f"Cycle {st.session_state.auto_apply_cycle_count} started. Matching searches opened.")
+        seconds_left = max(0, int(float(st.session_state.auto_apply_next_cycle) - time()))
+        status_col.metric("Status", "Running")
+        status_col.write(f"Next cycle in about {max(1, seconds_left // 60)} minutes.")
+        client_refresh(30)
+    else:
+        status_col.metric("Status", "Stopped")
 
     rows = rerank_jobs()
     eligible = [
@@ -497,17 +738,36 @@ with tabs[1]:
 with tabs[2]:
     hero("Job Platforms", "Open login and profile pages for the portals you use most.")
     st.write("Use these links to log in once. Let your browser or password manager save the credentials.")
+    st.markdown(
+        """
+        <div class="notice">
+        Add your portal email here for reference. Do not save passwords in this hosted app; use Chrome/Edge password manager for passwords.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    platform_accounts = config.setdefault("platform_accounts", {})
 
     for platform in config.get("platforms", []):
-        st.subheader(platform["name"])
+        name = platform["name"]
+        account = platform_accounts.setdefault(name, {})
+        st.subheader(name)
+        acct_col, pass_col = st.columns(2)
+        account["email"] = acct_col.text_input(f"{name} email / username", value=account.get("email", ""), key=f"email-{name}")
+        pass_col.text_input(f"{name} password", type="password", key=f"password-{name}", help="Not saved. Let your browser/password manager remember it on the portal login page.")
         c1, c2, c3 = st.columns([1, 1, 3])
         if c1.button("Login", key=f"login-{platform['name']}"):
-            webbrowser.open(platform["login_url"])
+            client_open_urls([platform["login_url"]], f"login_{name}_{int(time())}")
             st.toast(f"Opened {platform['name']} login")
         if c2.button("Profile", key=f"profile-{platform['name']}"):
-            webbrowser.open(platform["profile_url"])
+            client_open_urls([platform["profile_url"]], f"profile_{name}_{int(time())}")
             st.toast(f"Opened {platform['name']} profile")
         c3.markdown(f"[Login page]({platform['login_url']})  |  [Profile page]({platform['profile_url']})")
+
+    if st.button("Save Portal Emails"):
+        save_config(config)
+        st.success("Portal emails saved. Passwords were not saved.")
 
     st.markdown(
         """
@@ -526,16 +786,23 @@ with tabs[3]:
         left, right = st.columns([3, 1])
         left.markdown(f"**{label}**  \n[{url}]({url})")
         if right.button("Open", key=f"open-{label}"):
-            webbrowser.open(url)
+            client_open_urls([url], f"search_{label}_{int(time())}")
             st.toast(f"Opened {label}")
 
     if st.button("Open All Searches"):
-        for _, url in urls:
-            webbrowser.open(url)
+        client_open_urls([url for _, url in urls], f"all_searches_{int(time())}")
         st.success("Opened all targeted searches in your default browser.")
 
 with tabs[4]:
     hero("Application Tracker", "Save jobs, rank them by match score, and track where each application stands.")
+    tracker_stats = applied_stats(read_tracker())
+    st.subheader("Applied Summary")
+    s1, s2, s3, s4 = st.columns(4)
+    s1.metric("Total applied", tracker_stats["total"])
+    s2.metric("Applied today", tracker_stats["today"])
+    s3.metric("Applied this week", tracker_stats["this_week"])
+    s4.metric("Pending", tracker_stats["pending"])
+
     with st.form("add-job-form"):
         c1, c2 = st.columns(2)
         title = c1.text_input("Job title", value="Java Developer Fresher")
@@ -568,6 +835,26 @@ with tabs[4]:
         write_tracker(edited_rows)
         st.success("Tracker saved.")
 
+    st.subheader("Quick Status Update")
+    if rows:
+        options = [
+            f"{index + 1}. {row.get('company', 'Unknown')} - {row.get('title', 'Role')}"
+            for index, row in enumerate(rows)
+        ]
+        selected = st.selectbox("Choose job", options)
+        selected_index = options.index(selected)
+        status_cols = st.columns(4)
+        for status, column in zip(["applied", "pending", "shortlisted", "rejected"], status_cols):
+            if column.button(status.title(), key=f"status-{status}"):
+                rows[selected_index]["status"] = status
+                if status == "applied":
+                    record_applied_job(rows[selected_index], source="quick_status")
+                write_tracker(rows)
+                st.success(f"Marked as {status}.")
+                st.rerun()
+    else:
+        st.info("Add jobs to the tracker to use quick status updates.")
+
     st.download_button(
         "Download Tracker CSV",
         data=csv_download(read_tracker()),
@@ -576,6 +863,48 @@ with tabs[4]:
     )
 
 with tabs[5]:
+    hero("Applied Jobs", "See every job marked as applied and store application details in the local database.")
+    applied_rows = read_applied_jobs()
+    db_stats = applied_db_stats()
+    a1, a2, a3 = st.columns(3)
+    a1.metric("Total applied", db_stats["total"])
+    a2.metric("Applied today", db_stats["today"])
+    a3.metric("Applied this week", db_stats["this_week"])
+
+    st.subheader("Record Applied Job")
+    with st.form("manual-applied-form"):
+        c1, c2 = st.columns(2)
+        company = c1.text_input("Company", key="applied-company")
+        title = c2.text_input("Job title", value="Java Developer Fresher", key="applied-title")
+        location = c1.text_input("Location", value="Bengaluru, Karnataka", key="applied-location")
+        salary = c2.text_input("Salary", value="3-4 LPA", key="applied-salary")
+        url = st.text_input("Application URL", key="applied-url")
+        notes = st.text_area("Notes", key="applied-notes")
+        if st.form_submit_button("Save Applied Job"):
+            record_applied_job(
+                {
+                    "company": company,
+                    "title": title,
+                    "location": location,
+                    "salary": salary,
+                    "url": url,
+                    "notes": notes,
+                },
+                source="manual",
+            )
+            st.success("Applied job saved to database.")
+            st.rerun()
+
+    st.subheader("Applied Jobs Database")
+    st.dataframe(applied_rows, use_container_width=True, hide_index=True)
+    st.download_button(
+        "Download Applied Jobs CSV",
+        data=applied_csv_download(applied_rows),
+        file_name="applied_jobs.csv",
+        mime="text/csv",
+    )
+
+with tabs[6]:
     hero("Challenges", "Track OTP, CAPTCHA, or manual-answer cases while the assistant continues with easier applications.")
     st.write("Use this when a portal asks for OTP, CAPTCHA, or another manual step.")
 
@@ -603,7 +932,7 @@ with tabs[5]:
         write_challenges(edited_challenges)
         st.success("Challenges saved.")
 
-with tabs[6]:
+with tabs[7]:
     hero("Application Draft", "Generate a short tailored cover letter from your saved resume profile.")
     role = st.text_input("Role", value="Java Developer Fresher")
     company = st.text_input("Company name", key="draft-company")
@@ -621,7 +950,7 @@ with tabs[6]:
         with st.expander(path.name):
             st.text(path.read_text(encoding="utf-8"))
 
-with tabs[7]:
+with tabs[8]:
     hero("Resume Profile", "Review or refresh the extracted text from your resume.")
     uploaded_resume = st.file_uploader("Upload resume PDF", type=["pdf"])
     if uploaded_resume is not None and st.button("Extract Uploaded Resume"):
@@ -642,7 +971,7 @@ with tabs[7]:
     else:
         st.warning("Profile not extracted yet. Click Extract Resume Again.")
 
-with tabs[8]:
+with tabs[9]:
     hero("Feature Ideas", "Useful upgrades that would make this assistant stronger for real job hunting.")
 
     ideas = [
@@ -692,7 +1021,7 @@ with tabs[8]:
         unsafe_allow_html=True,
     )
 
-with tabs[9]:
+with tabs[10]:
     hero("Settings", "Edit profile details, default answers, target roles, and location preferences.")
     st.subheader("Candidate")
     candidate = config["candidate"]
